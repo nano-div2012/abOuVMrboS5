@@ -1,11 +1,378 @@
+
 <!DOCTYPE html>
-<html>
+<html lang="id">
 <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-    <meta http-equiv="Refresh" content="0; url='https://example.com/'" />
-    <script>window.location.replace("https://example.com/");</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>F4zX APK Analyzer</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#080808;color:#eee;
+ font-family:Arial,sans-serif;padding:16px;
+}
+header{
+ background:#17090d;border:1px solid #a51d32;
+ border-radius:15px;padding:20px;
+ box-shadow:0 0 18px #650d20;
+}
+h1{color:#ff304f;font-size:24px;margin:0}
+.sub{color:#aa8d94;font-size:12px;margin-top:8px}
+nav{display:flex;gap:8px;margin:15px 0;flex-wrap:wrap}
+button{
+ background:#310d16;color:#ff536b;
+ border:1px solid #a51d32;border-radius:9px;
+ padding:12px;cursor:pointer;font-weight:bold;
+}
+button:hover{background:#75152a}
+.panel{
+ background:#120b0e;border:1px solid #55202b;
+ border-radius:13px;padding:16px;margin-bottom:13px;
+}
+h2{font-size:15px;color:#ff405b}
+.upload{
+ border:2px dashed #a51d32;padding:28px;
+ text-align:center;border-radius:12px;
+ cursor:pointer;color:#ff6378;
+}
+input{display:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{
+ background:#200d13;border:1px solid #63202d;
+ border-radius:10px;padding:14px;
+}
+.stat strong{display:block;color:#ff405b;font-size:20px}
+.stat small{color:#aa9298}
+#log{
+ background:#050505;padding:12px;
+ border-radius:9px;color:#ff7184;
+ font-size:12px;white-space:pre-wrap;
+ overflow-wrap:anywhere;max-height:300px;overflow:auto;
+}
+.item{
+ border-bottom:1px solid #40202a;
+ padding:10px 0;font-size:12px;overflow-wrap:anywhere;
+}
+.good{color:#4be49b}
+.warn{color:#ffb34e}
+.bad{color:#ff405b}
+footer{text-align:center;color:#76666b;font-size:11px;padding:15px}
+</style>
 </head>
-<body style="margin:0;padding:0;background-color:#ffffff;display:flex;justify-content:center;align-items:center;height:100vh;font-family:sans-serif;">
-    Redirecting...
+<body>
+
+<header>
+<h1>F4zX.Jáilbreak</h1>
+<div class="sub">ANDROID APK STATIC ANALYZER V1.0</div>
+<div class="sub">● LOCAL SCANNING ENGINE ONLINE</div>
+</header>
+
+<nav>
+<button onclick="showSection('scan')">APK SCANNER</button>
+<button onclick="showSection('results')">REPORT</button>
+<button onclick="showSection('about')">ABOUT</button>
+</nav>
+
+<section id="scan">
+<div class="panel">
+<h2>APK FILE INPUT</h2>
+<label class="upload" for="apk">
+<div style="font-size:30px">⇧</div>
+SELECT ANDROID APK
+<div class="sub">Select an APK from your device</div>
+</label>
+<input type="file" id="apk" accept=".apk,.zip">
+<p id="filename" class="sub">No file selected</p>
+<button style="width:100%" onclick="scanAPK()">START STATIC SCAN</button>
+</div>
+
+<div class="panel">
+<h2>SYSTEM OVERVIEW</h2>
+<div class="grid">
+<div class="stat"><strong id="files">0</strong><small>APK ENTRIES</small></div>
+<div class="stat"><strong id="dex">0</strong><small>DEX FILES</small></div>
+<div class="stat"><strong id="libs">0</strong><small>NATIVE LIBRARIES</small></div>
+<div class="stat"><strong id="findings">0</strong><small>FINDINGS</small></div>
+</div>
+</div>
+
+<div class="panel">
+<h2>SCANNER CONSOLE</h2>
+<div id="log">[SYSTEM] Ready for APK inspection.</div>
+</div>
+</section>
+
+<section id="results" hidden>
+<div class="panel">
+<h2>SECURITY REPORT</h2>
+<div id="report">No analysis available.</div>
+<button onclick="downloadReport()">EXPORT JSON REPORT</button>
+</div>
+</section>
+
+<section id="about" hidden>
+<div class="panel">
+<h2>ABOUT F4zX</h2>
+<p>Android APK static inspection tool.</p>
+<p>Analyzes archive structure, SHA-256, manifest strings, permissions and selected code indicators.</p>
+<p class="warn">Static findings are indicators, not proof of malware or anti-cheat behavior.</p>
+</div>
+</section>
+
+<footer>F4zX.Jáilbreak | LOCAL ANALYSIS ENGINE</footer>
+
+<script>
+let selectedFile=null;
+let latestReport=null;
+
+function showSection(id){
+ ['scan','results','about'].forEach(x=>{
+  document.getElementById(x).hidden=x!==id;
+ });
+}
+
+document.getElementById('apk').addEventListener('change',e=>{
+ selectedFile=e.target.files[0];
+ document.getElementById('filename').textContent=
+ selectedFile?selectedFile.name:'No file selected';
+});
+
+function log(msg){
+ const el=document.getElementById('log');
+ el.textContent+='\\n'+msg;
+ el.scrollTop=el.scrollHeight;
+}
+
+function u16(v,p){return v.getUint16(p,true)}
+function u32(v,p){return v.getUint32(p,true)}
+
+async function readZip(buffer){
+ const view=new DataView(buffer);
+ const bytes=new Uint8Array(buffer);
+ let eocd=-1;
+
+ for(let p=bytes.length-22;p>=Math.max(0,bytes.length-65558);p--){
+  if(u32(view,p)===0x06054b50){eocd=p;break}
+ }
+ if(eocd<0)throw Error('ZIP directory not found');
+
+ const count=u16(view,eocd+10);
+ let pos=u32(view,eocd+16);
+ const entries=[];
+
+ for(let i=0;i<count;i++){
+  if(u32(view,pos)!==0x02014b50)break;
+  const method=u16(view,pos+10);
+  const size=u32(view,pos+20);
+  const nameLen=u16(view,pos+28);
+  const extra=u16(view,pos+30);
+  const comment=u16(view,pos+32);
+  const offset=u32(view,pos+42);
+  const name=new TextDecoder().decode(
+   bytes.slice(pos+46,pos+46+nameLen)
+  );
+  entries.push({name,method,size,offset});
+  pos+=46+nameLen+extra+comment;
+ }
+ return entries;
+}
+
+async function readEntry(buffer,entry){
+ const view=new DataView(buffer);
+ const bytes=new Uint8Array(buffer);
+ const p=entry.offset;
+ if(u32(view,p)!==0x04034b50)throw Error('Invalid ZIP entry');
+ const nameLen=u16(view,p+26);
+ const extra=u16(view,p+28);
+ const start=p+30+nameLen+extra;
+ const compressedSize=u32(view,p+18);
+ const data=bytes.slice(start,start+compressedSize);
+
+ if(entry.method===0)return data;
+ if(entry.method===8){
+  if(!('DecompressionStream' in window))
+   throw Error('Browser does not support ZIP decompression');
+  const stream=new Blob([data]).stream()
+   .pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+ }
+ throw Error('Unsupported ZIP compression method: '+entry.method);
+}
+
+function stringsFromBytes(bytes){
+ let output='';
+ let current='';
+ for(let i=0;i<bytes.length;i++){
+  const c=bytes[i];
+  if(c>=32&&c<=126){
+   current+=String.fromCharCode(c);
+  }else{
+   if(current.length>=5)output+=current+'\\n';
+   current='';
+  }
+ }
+ if(current.length>=5)output+=current;
+ return output;
+}
+
+async function scanAPK(){
+ if(!selectedFile){alert('Select an APK first');return}
+
+ const report={
+  filename:selectedFile.name,
+  size:selectedFile.size,
+  sha256:'',
+  entries:[],
+  dex:[],
+  libraries:[],
+  permissions:[],
+  indicators:[],
+  findings:[],
+  notes:[
+   'Static analysis only.',
+   'String matches do not prove malicious behavior.',
+   'Binary AndroidManifest parsing is not implemented in this browser edition.'
+  ]
+ };
+
+ document.getElementById('log').textContent='[SCAN] Starting...';
+ try{
+  const buffer=await selectedFile.arrayBuffer();
+  log('[SCAN] Calculating SHA-256');
+
+  const hash=await crypto.subtle.digest('SHA-256',buffer);
+  report.sha256=Array.from(new Uint8Array(hash))
+   .map(x=>x.toString(16).padStart(2,'0')).join('');
+
+  log('[SCAN] Reading ZIP directory');
+  const entries=await readZip(buffer);
+  report.entries=entries.map(x=>x.name);
+  report.dex=entries.filter(x=>/classes\\d*\\.dex$/i.test(x.name)).map(x=>x.name);
+  report.libraries=entries.filter(x=>/^lib\\/.*\\.so$/i.test(x.name)).map(x=>x.name);
+
+  const patterns={
+   'Dynamic code loading':['DexClassLoader','PathClassLoader','InMemoryDexClassLoader'],
+   'Reflection':['java.lang.reflect','getDeclaredMethod'],
+   'Native libraries':['System.loadLibrary','JNI_OnLoad'],
+   'Debug indicators':['isDebuggerConnected','Debug.waitingForDebugger'],
+   'Hooking-related strings':['frida','xposed','zygisk'],
+   'Network APIs':['HttpURLConnection','OkHttpClient','WebSocket']
+  };
+
+  let manifestText='';
+  let allText='';
+
+  for(const entry of entries){
+   if(!/\\.(dex|xml|txt|json|so)$/i.test(entry.name))continue;
+   if(entry.size>15*1024*1024)continue;
+   try{
+    const data=await readEntry(buffer,entry);
+    const text=stringsFromBytes(data);
+    if(entry.name==='AndroidManifest.xml')manifestText=text;
+    allText+='\\n'+text;
+   }catch(err){
+    log('[WARN] '+entry.name+': '+err.message);
+   }
+  }
+
+  for(const [category,needles] of Object.entries(patterns)){
+   const matches=needles.filter(n=>allText.toLowerCase().includes(n.toLowerCase()));
+   if(matches.length){
+    report.indicators.push({category,matches});
+    report.findings.push({
+     severity:'INFO',
+     type:'Code indicator',
+     detail:category+': '+matches.join(', ')
+    });
+   }
+  }
+
+  const permissions=[
+   'android.permission.READ_SMS',
+   'android.permission.SEND_SMS',
+   'android.permission.RECORD_AUDIO',
+   'android.permission.CAMERA',
+   'android.permission.READ_CONTACTS',
+   'android.permission.ACCESS_FINE_LOCATION',
+   'android.permission.REQUEST_INSTALL_PACKAGES',
+   'android.permission.SYSTEM_ALERT_WINDOW',
+   'android.permission.QUERY_ALL_PACKAGES'
+  ];
+
+  for(const perm of permissions){
+   if(manifestText.includes(perm)||allText.includes(perm)){
+    report.permissions.push(perm);
+    report.findings.push({
+     severity:'REVIEW',
+     type:'Permission indicator',
+     detail:perm
+    });
+   }
+  }
+
+  if(entries.some(x=>x.name==='AndroidManifest.xml')){
+   report.findings.push({
+    severity:'INFO',
+    type:'Manifest',
+    detail:'Manifest found. Binary XML requires a dedicated decoder for complete permission analysis.'
+   });
+  }
+
+  document.getElementById('files').textContent=entries.length;
+  document.getElementById('dex').textContent=report.dex.length;
+  document.getElementById('libs').textContent=report.libraries.length;
+  document.getElementById('findings').textContent=report.findings.length;
+
+  latestReport=report;
+  renderReport(report);
+  log('[DONE] Analysis completed');
+  log('[HASH] '+report.sha256);
+  log('[DONE] Findings: '+report.findings.length);
+  showSection('results');
+
+ }catch(err){
+  log('[ERROR] '+err.message);
+  alert('Analysis failed: '+err.message);
+ }
+}
+
+function renderReport(r){
+ let html=`
+ <div class="item"><b>FILE:</b> ${escapeHTML(r.filename)}</div>
+ <div class="item"><b>SHA-256:</b><br>${r.sha256}</div>
+ <div class="item"><b>DEX FILES:</b> ${r.dex.length}</div>
+ <div class="item"><b>NATIVE LIBRARIES:</b> ${r.libraries.length}</div>
+ <h3 class="bad">FINDINGS</h3>`;
+
+ if(!r.findings.length)html+='<p class="good">No selected indicators detected.</p>';
+ for(const f of r.findings){
+  html+=`<div class="item"><b class="warn">${escapeHTML(f.severity)}</b><br>
+  ${escapeHTML(f.type)}<br>${escapeHTML(f.detail)}</div>`;
+ }
+ html+='<h3>APK CONTENTS</h3>';
+ for(const f of r.dex)html+=`<div class="item">${escapeHTML(f)}</div>`;
+ for(const f of r.libraries)html+=`<div class="item">${escapeHTML(f)}</div>`;
+ html+='<p class="warn">Results are not a malware verdict or anti-cheat bypass assessment.</p>';
+ document.getElementById('report').innerHTML=html;
+}
+
+function escapeHTML(s){
+ return String(s).replace(/[&<>"']/g,c=>({
+ '&':'&amp;','<':'&lt;','>':'&gt;',
+ '"':'&quot;',"'":'&#39;'
+ })[c]);
+}
+
+function downloadReport(){
+ if(!latestReport){alert('Run a scan first');return}
+ const blob=new Blob([JSON.stringify(latestReport,null,2)],{
+  type:'application/json'
+ });
+ const url=URL.createObjectURL(blob);
+ const a=document.createElement('a');
+ a.href=url;a.download='F4zX_APK_Report.json';a.click();
+ URL.revokeObjectURL(url);
+}
+</script>
 </body>
 </html>

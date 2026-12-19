@@ -1,6 +1,10 @@
 {
-  "appName": "Web App",
-  "packageName": "com.example.webapp",
+  "appName": "Kyumink hack",
+  "packageName": "com.web2apk.kyuminkhackyaso",
   "orientation": "auto",
-  "permissions": ["internet", "network_state"]
+  "permissions": [
+    "notification",
+    "video",
+    "file_manager"
+  ]
 }
